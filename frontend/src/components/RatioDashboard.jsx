@@ -301,6 +301,7 @@ export default function RatioDashboard() {
                 <Select
                   wrapClassName="select--inline"
                   className="toolbar__filter"
+                  aria-label="Chart type for all"
                   title="Set every ratio to this chart type"
                   options={CHART_TYPES}
                   value={prefs.chart}

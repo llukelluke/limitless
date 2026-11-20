@@ -33,7 +33,29 @@ const card = (page, name) => page.locator('.ratio-card', { has: page.getByRole('
 const tab = (page, name) => page.getByRole('tab', { name })
 const dropdown = (page, category) => page.locator('.ratio-dropdown', { hasText: `${category} ratios` })
 const openDropdown = (page, category) => dropdown(page, category).locator('summary').click()
-const chartType = (page) => page.getByLabel('Chart type')
+// The show/hide checkbox for one ratio (its chart menu's label also has the ratio's name)
+const ratioBox = (page, name) => page.getByRole('checkbox', { name: new RegExp(`^${name.replace(/[()]/g, '\\$&')}`) })
+const chartType = (page) => page.getByLabel('Chart type for all', { exact: true })
+const summary = (page) => page.getByRole('dialog', { name: /summary$/ })
+const groupKeys = (page, n = 0) => page.locator('.ratio-group').nth(n).locator('.ratio-card').evaluateAll((els) => els.map((e) => e.dataset.ratioKey))
+const money = (n) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n)
+
+// Puts a card in the middle of the screen (below the phone's sticky menu) and returns its box
+async function centre(card) {
+  await card.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  return card.boundingBox()
+}
+
+// Press and hold a card with the mouse, slide it onto another card, let go
+async function dragCard(page, from, to, { hold = 450 } = {}) {
+  const a = await centre(from)
+  const b = await to.boundingBox()
+  await page.mouse.move(a.x + a.width / 2, a.y + 40)
+  await page.mouse.down()
+  await page.waitForTimeout(hold)
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 })
+  await page.mouse.up()
+}
 
 // Screenshot per test and device, for the test-case document
 async function evidence(page, id) {
@@ -108,7 +130,7 @@ test.describe('Financial ratio dashboard', () => {
       const c = card(page, r.name)
       await expect(c.locator('.ratio-card__value')).toHaveText(formatRatio(r))
       await expect(c.locator('.ratio-card__range')).toHaveText(`Good: ${r.goodRange}`)
-      await expect(c).toHaveAttribute('title', r.formula) // hover shows the formula
+      await expect(c).toHaveAttribute('title', `${r.formula}. Click for a summary.`) // hover shows the formula
     }
     await evidence(page, 'TC-FR-02')
   })
@@ -170,7 +192,7 @@ test.describe('Financial ratio dashboard', () => {
     await tab(page, 'Customize').click()
     await expect(page.locator('.ratio-option', { hasText: 'Earnings per Share' })).toContainText('(no data)')
     await openDropdown(page, 'Profitability')
-    await page.getByLabel('Earnings per Share').check()
+    await ratioBox(page, 'Earnings per Share').check()
     await tab(page, 'Dashboard').click()
     const eps = card(page, 'Earnings per Share')
     await expect(eps.locator('.ratio-card__value')).toHaveText('—')
@@ -249,10 +271,10 @@ test.describe('Customize tab', () => {
     await openDropdown(page, 'Liquidity')
     const liquidityCount = dropdown(page, 'Liquidity').locator('.ratio-dropdown__count')
     const before3 = Number((await liquidityCount.textContent()).split(' ')[0])
-    await page.getByLabel('Current Ratio').uncheck()
+    await ratioBox(page, 'Current Ratio').uncheck()
     await expect(liquidityCount).toHaveText(`${before3 - 1} of 3 shown`) // the dropdown says how many are on
     await openDropdown(page, 'Leverage')
-    await page.getByLabel('Times Interest Earned').check()
+    await ratioBox(page, 'Times Interest Earned').check()
     await tab(page, 'Dashboard').click()
     await expect(card(page, 'Current Ratio')).toHaveCount(0)
     await expect(card(page, 'Times Interest Earned')).toHaveCount(1)
@@ -263,7 +285,7 @@ test.describe('Customize tab', () => {
     await evidence(page, 'TC-CUS-02')
   })
 
-  test('TC-CUS-03 (P): the chart type can be gauge, bar, ring or no chart, and is kept after a reload', async ({ page }) => {
+  test('TC-CUS-03 (P): Chart type for all can be gauge, bar, ring or no chart, and is kept after a reload', async ({ page }) => {
     await openHome(page, W.manager)
     const n = await page.locator('.ratio-chart').count()
     await expect(page.locator('[data-chart=gauge] canvas')).toHaveCount(n)
@@ -345,6 +367,232 @@ test.describe('Customize tab', () => {
     await signIn(page, W.accountant2.username, W.accountant2.password)
     await expect(cards(page)).toHaveCount(defaultCount)
     await evidence(page, 'TC-CUS-06')
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+test.describe('Ratio summary', () => {
+  test('TC-SUM-01 (P): clicking a ratio opens a summary of the amounts behind it, its formula and its color ranges', async ({ page, request }) => {
+    const r = (await ratiosApi(request, W.manager.token)).find((x) => x.key === 'net-margin')
+    await openHome(page, W.manager)
+    await card(page, 'Net Profit Margin').click()
+    const dialog = summary(page)
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: 'Net Profit Margin' })).toBeVisible()
+    await expect(dialog.locator('.ratio-summary__value')).toContainText(formatRatio(r))
+    await expect(dialog.locator('.ratio-summary__value')).toContainText(STATUS_TEXT[r.status])
+    await expect(dialog.locator('.ratio-summary__formula')).toHaveText(`Formula: ${r.formula}`)
+    const rows = dialog.locator('tbody tr')
+    await expect(rows).toHaveCount(Object.keys(r.parts).length)
+    for (const [i, [name, amount]] of Object.entries(r.parts).entries()) {
+      await expect(rows.nth(i)).toContainText(name)
+      await expect(rows.nth(i)).toContainText(money(amount))
+    }
+    await expect(dialog.locator('tfoot')).toContainText(formatRatio(r))
+    await expect(dialog.locator('.ratio-summary__ranges li')).toHaveText(['Good: 10.0% or higher', 'Borderline: 5.0% to 10.0%', 'Needs a closer look: below 5.0%'])
+    await evidence(page, 'TC-SUM-01')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+  })
+
+  test('TC-SUM-02 (P): the summary also opens from the keyboard, and Close shuts it', async ({ page }) => {
+    await openHome(page, W.manager)
+    await card(page, 'Current Ratio').focus()
+    await page.keyboard.press('Enter')
+    await expect(summary(page).getByRole('heading', { name: 'Current Ratio' })).toBeVisible()
+    await summary(page).getByRole('button', { name: 'Close' }).click()
+    await expect(summary(page)).toBeHidden()
+  })
+
+  test('TC-SUM-03 (P): the amounts in the summary match the financial statements', async ({ request }) => {
+    const today = new Date().toLocaleDateString('en-CA')
+    const totals = async (type) => (await api(request, W.manager.token, 'GET', `/statements/${type}?date=${today}`)).body.totals
+    const bs = await totals('balance-sheet')
+    const is = await totals('income-statement')
+    const parts = Object.fromEntries((await ratiosApi(request, W.manager.token)).map((r) => [r.key, r.parts]))
+    expect(parts['net-margin']).toEqual({ 'Net income': Number(is.net_income), Sales: Number(is.total_revenues) })
+    expect(parts['debt-to-assets']).toEqual({ 'Total debt': Number(bs.total_liabilities), 'Total assets': Number(bs.total_assets) })
+    expect(parts['roe']).toEqual({ 'Net income': Number(is.net_income), "Total stockholders' equity": Number(bs.total_equity) })
+    expect(parts.eps).toEqual({}) // no data, no amounts
+  })
+
+  test('TC-SUM-04 (N): the total line in the summary is one unbroken double rule', async ({ page }) => {
+    await openHome(page, W.manager)
+    await card(page, 'Return on Total Assets').click()
+    const cells = summary(page).locator('tfoot td')
+    await expect(cells).toHaveCount(2)
+    const info = await cells.evaluateAll((tds) => tds.map((td) => ({ display: getComputedStyle(td).display, style: getComputedStyle(td).borderBottomStyle, bottom: td.getBoundingClientRect().bottom })))
+    for (const cell of info) {
+      expect(cell.display).toBe('table-cell')
+      expect(cell.style).toBe('double')
+    }
+    expect(info[0].bottom).toBeCloseTo(info[1].bottom, 1)
+    await evidence(page, 'TC-SUM-04')
+  })
+
+  test('TC-SUM-05 (N): a ratio without data explains why instead of showing amounts', async ({ page }) => {
+    await openHome(page, W.manager)
+    await tab(page, 'Customize').click()
+    await openDropdown(page, 'Leverage')
+    await ratioBox(page, 'Fixed-Charge Coverage').check()
+    await tab(page, 'Dashboard').click()
+    await card(page, 'Fixed-Charge Coverage').click()
+    await expect(summary(page).locator('.ratio-summary__note')).toHaveText("Needs lease obligations, which aren't kept in the ledger.")
+    await expect(summary(page).locator('table')).toHaveCount(0)
+    await evidence(page, 'TC-SUM-05')
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+test.describe('Chart type per ratio', () => {
+  test('TC-CUS-08 (P): each ratio has its own chart menu next to its checkbox; Chart type for all resets them', async ({ page }) => {
+    await openHome(page, W.manager)
+    await tab(page, 'Customize').click()
+    await openDropdown(page, 'Profitability')
+    await expect(page.getByLabel('Chart type for Net Profit Margin')).toHaveValue('gauge')
+    await page.getByLabel('Chart type for Net Profit Margin').selectOption('bar')
+    await page.getByLabel('Chart type for Return on Total Assets').selectOption('ring')
+    await page.getByLabel('Chart type for Gross Profit Margin').selectOption('none')
+    await tab(page, 'Dashboard').click()
+    await expect(card(page, 'Net Profit Margin').locator('[data-chart=bar] canvas')).toBeVisible()
+    await expect(card(page, 'Return on Total Assets').locator('[data-chart=ring] canvas')).toBeVisible()
+    await expect(card(page, 'Gross Profit Margin').locator('.ratio-chart')).toHaveCount(0)
+    await expect(card(page, 'Current Ratio').locator('[data-chart=gauge] canvas')).toBeVisible()
+    await evidence(page, 'TC-CUS-08')
+    await page.reload()
+    await expect(card(page, 'Net Profit Margin').locator('[data-chart=bar] canvas')).toBeVisible()
+    await tab(page, 'Customize').click()
+    await chartType(page).selectOption('ring')
+    await tab(page, 'Dashboard').click()
+    const n = await page.locator('.ratio-chart').count()
+    await expect(page.locator('[data-chart=ring] canvas')).toHaveCount(n)
+    await expect(card(page, 'Gross Profit Margin').locator('[data-chart=ring]')).toHaveCount(1)
+  })
+
+  test('TC-CUS-09 (P): the chart can also be changed from the summary', async ({ page }) => {
+    await openHome(page, W.manager)
+    await card(page, 'Debt-to-Assets Ratio').click()
+    await summary(page).getByLabel('Chart').selectOption('bar')
+    await page.keyboard.press('Escape')
+    await expect(card(page, 'Debt-to-Assets Ratio').locator('[data-chart=bar] canvas')).toBeVisible()
+    await tab(page, 'Customize').click()
+    await openDropdown(page, 'Leverage')
+    await expect(page.getByLabel('Chart type for Debt-to-Assets Ratio')).toHaveValue('bar')
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+test.describe('Arranging the dashboard', () => {
+  test('TC-DRG-01 (P): press and hold a card, then drag it to a new place in its category; the order is kept', async ({ page }) => {
+    await openHome(page, W.manager)
+    const before = await groupKeys(page)
+    const group = page.locator('.ratio-group').first().locator('.ratio-card')
+    await dragCard(page, group.nth(0), group.nth(1))
+    const after = await groupKeys(page)
+    expect(after.slice(0, 2)).toEqual([before[1], before[0]])
+    await expect(summary(page)).toBeHidden() // a drag is not a click
+    await expect.poll(() => group.evaluateAll((els) => els.every((e) => !e.style.transform))).toBe(true) // settled in its slot
+    await evidence(page, 'TC-DRG-01')
+    await page.reload()
+    await expect(cards(page).first()).toBeVisible()
+    expect((await groupKeys(page)).slice(0, 2)).toEqual([before[1], before[0]])
+  })
+
+  test('TC-DRG-02 (P): while dragging, the card lifts and follows the pointer and the other cards slide aside', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await openHome(page, W.manager)
+    const group = page.locator('.ratio-group').first().locator('.ratio-card')
+    const a = await centre(group.nth(0))
+    const b = await group.nth(1).boundingBox()
+    await page.mouse.move(a.x + a.width / 2, a.y + 40)
+    await page.mouse.down()
+    await page.waitForTimeout(450)
+    await expect(group.nth(0)).toHaveClass(/ratio-card--dragging/)
+    await expect(group.nth(0)).toHaveCSS('transform', /matrix\(1\.04/) // lifted
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 })
+    const dragged = page.locator('.ratio-card--dragging')
+    const box = await dragged.boundingBox()
+    expect(Math.abs(box.x + box.width / 2 - (b.x + b.width / 2))).toBeLessThan(box.width / 2) // under the pointer
+    const sliding = await page.locator('.ratio-group').first().locator('.ratio-card:not(.ratio-card--dragging)').evaluateAll((els) => els.some((e) => e.getAnimations().length > 0))
+    expect(sliding).toBe(true)
+    await evidence(page, 'TC-DRG-02')
+    await page.mouse.up()
+    await expect(page.locator('.ratio-card--dragging')).toHaveCount(0)
+  })
+
+  test('TC-DRG-03 (N): a quick click opens the summary and moves nothing; sliding without the hold does not drag', async ({ page }) => {
+    await openHome(page, W.manager)
+    const before = await groupKeys(page)
+    const group = page.locator('.ratio-group').first().locator('.ratio-card')
+    await dragCard(page, group.nth(0), group.nth(1), { hold: 0 })
+    expect(await groupKeys(page)).toEqual(before)
+    await group.nth(0).click()
+    await expect(summary(page)).toBeVisible()
+    expect(await groupKeys(page)).toEqual(before)
+  })
+
+  test('TC-DRG-04 (N): a card cannot be dragged into another category', async ({ page }) => {
+    await openHome(page, W.manager)
+    const first = await groupKeys(page, 0)
+    const second = await groupKeys(page, 1)
+    await dragCard(page, page.locator('.ratio-group').nth(0).locator('.ratio-card').first(), page.locator('.ratio-group').nth(1).locator('.ratio-card').first())
+    // It may pass over cards of its own category on the way, but it stays in it, and the other category is untouched
+    expect([...(await groupKeys(page, 0))].sort()).toEqual([...first].sort())
+    expect(await groupKeys(page, 1)).toEqual(second)
+  })
+
+  test('TC-DRG-05 (P): Move earlier and Move later in the summary reorder cards without dragging', async ({ page }) => {
+    await openHome(page, W.manager)
+    const before = await groupKeys(page)
+    await page.locator('.ratio-group').first().locator('.ratio-card').first().click()
+    await expect(summary(page).getByRole('button', { name: 'Move earlier' })).toBeDisabled() // already first
+    await summary(page).getByRole('button', { name: 'Move later' }).click()
+    expect((await groupKeys(page)).slice(0, 2)).toEqual([before[1], before[0]])
+    await expect(summary(page).getByRole('button', { name: 'Move earlier' })).toBeEnabled()
+    await summary(page).getByRole('button', { name: 'Move earlier' }).click()
+    expect(await groupKeys(page)).toEqual(before)
+    await evidence(page, 'TC-DRG-05')
+  })
+
+  test('TC-DRG-06 (P): on touch screens, hold and drag moves a card, and a quick swipe still scrolls', async ({ page }) => {
+    test.skip(!test.info().project.use.hasTouch, 'touch devices only')
+    await openHome(page, W.manager)
+    const before = await groupKeys(page)
+    const group = page.locator('.ratio-group').first().locator('.ratio-card')
+    const a = await centre(group.nth(0))
+    const b = await group.nth(1).boundingBox()
+    const cdp = await page.context().newCDPSession(page)
+    const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
+    const [x0, y0, x1, y1] = [a.x + a.width / 2, a.y + 40, b.x + b.width / 2, b.y + b.height / 2]
+    await touch('touchStart', x0, y0)
+    await page.waitForTimeout(450)
+    for (let i = 1; i <= 12; i++) await touch('touchMove', x0 + ((x1 - x0) * i) / 12, y0 + ((y1 - y0) * i) / 12)
+    await touch('touchEnd')
+    await expect.poll(async () => (await groupKeys(page)).slice(0, 2)).toEqual([before[1], before[0]])
+    await evidence(page, 'TC-DRG-06')
+    // A quick swipe up the page scrolls it and moves nothing
+    const order = await groupKeys(page)
+    const scrollBefore = await page.evaluate(() => window.scrollY)
+    const c = await centre(group.nth(1))
+    await touch('touchStart', c.x + c.width / 2, c.y + 100)
+    for (let i = 1; i <= 10; i++) await touch('touchMove', c.x + c.width / 2, c.y + 100 - 20 * i)
+    await touch('touchEnd')
+    await expect.poll(() => page.evaluate(() => window.scrollY)).not.toBe(scrollBefore)
+    expect(await groupKeys(page)).toEqual(order)
+  })
+
+  test('TC-HLP-01 (P): Help explains the dashboard; there is no star button and no resize grip', async ({ page }) => {
+    await openHome(page, W.manager)
+    await expect(page.getByRole('button', { name: 'How to use the dashboard' })).toHaveCount(0)
+    await expect(page.locator('.ratio-card__resize')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Help', exact: true }).click()
+    const help = page.getByRole('dialog', { name: 'Help' })
+    await help.getByRole('button', { name: 'Financial Ratio Dashboard' }).click()
+    await expect(help.locator('.help-dialog__title')).toHaveText('Financial Ratio Dashboard')
+    for (const words of ['green when the ratio is good', 'Click a ratio card', 'press and hold it, then drag it', 'Customize tab', 'gauge, bar, ring or no chart']) {
+      await expect(help.locator('.help-dialog__content')).toContainText(words)
+    }
+    await evidence(page, 'TC-HLP-01')
   })
 })
 
@@ -570,8 +818,8 @@ test.describe('Devices', () => {
     await tab(page, 'Customize').tap()
     await expect(tab(page, 'Customize')).toHaveAttribute('aria-selected', 'true')
     await dropdown(page, 'Profitability').locator('summary').tap()
-    await page.getByLabel('Net Profit Margin').tap()
-    await expect(page.getByLabel('Net Profit Margin')).not.toBeChecked()
+    await ratioBox(page, 'Net Profit Margin').tap()
+    await expect(ratioBox(page, 'Net Profit Margin')).not.toBeChecked()
     await tab(page, 'Dashboard').tap()
     await expect(card(page, 'Net Profit Margin')).toHaveCount(0)
     const target = await tab(page, 'Customize').boundingBox()

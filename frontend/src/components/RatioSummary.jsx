@@ -95,7 +95,7 @@ export default function RatioSummary({ ratio, chartType, canMoveEarlier, canMove
             <div className="ratio-summary__layout">
               <label className="ratio-option">
                 Chart
-                <Select wrapClassName="select--inline" className="toolbar__filter" title="Chart type for this ratio" options={CHART_TYPES} value={chartType} onChange={(event) => onChange(event.target.value)} />
+                <Select wrapClassName="select--inline" className="toolbar__filter" aria-label="Chart" title="Chart type for this ratio" options={CHART_TYPES} value={chartType} onChange={(event) => onChange(event.target.value)} />
               </label>
               <button type="button" className="btn btn--secondary btn--sm" title="Move this card one place earlier in its category" disabled={!canMoveEarlier} onClick={() => onMove(-1)}>
                 Move earlier

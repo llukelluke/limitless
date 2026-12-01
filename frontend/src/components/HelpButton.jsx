@@ -68,6 +68,17 @@ const TOPICS = [
     ],
   },
   {
+    title: 'Closing the Books',
+    body: [
+      'At the end of the fiscal year, post every regular and adjusting entry first: closing is refused while any entry dated on or before the closing date is still waiting for approval.',
+      'On the Journal page, choose the last day of the year under "Close the books through" and click Prepare Closing Entry. Limitless builds one closing entry from the account balances and sends it to a manager for approval.',
+      'The entry debits each revenue account and credits Income Summary, debits Income Summary and credits each expense account, then moves the remaining Income Summary balance into Retained Earnings (a debit for a net loss). Dividends close straight into Retained Earnings.',
+      'Nothing posts until a manager approves the entry, and then every line posts together. Revenue, expense, dividend and Income Summary accounts end at zero; assets, liabilities and other equity accounts carry their balances forward.',
+      'A year can only be closed once. Past income statements keep their amounts; choose Post-Closing Trial Balance in Reports to see the balances after closing.',
+      'The chart of accounts needs an Income Summary account and a Retained Earnings account.',
+    ],
+  },
+  {
     title: 'Reports',
     body: [
       'Open Reports from the left menu. Financial reports: Chart of Accounts, Journal Entries and Event Log. Administrators also see user reports.',

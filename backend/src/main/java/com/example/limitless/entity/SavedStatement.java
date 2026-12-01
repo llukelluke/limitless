@@ -39,5 +39,5 @@ public class SavedStatement {
     @Column(name = "file_path", length = 255)
     private String filePath;
 
-    public enum StatementType {TRIAL_BALANCE, INCOME_STATEMENT, BALANCE_SHEET, RETAINED_EARNINGS};
+    public enum StatementType {TRIAL_BALANCE, POST_CLOSING_TRIAL_BALANCE, INCOME_STATEMENT, BALANCE_SHEET, RETAINED_EARNINGS};
 }

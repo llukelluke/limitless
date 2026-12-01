@@ -48,7 +48,7 @@ final class StatementHtml {
     }
 
     private static String page(StatementResponse r, String company, String note, String sender, boolean links) {
-        boolean tb = r.type().equals("trial-balance");
+        boolean tb = r.type().endsWith("trial-balance");
         boolean bs = r.type().equals("balance-sheet");
         StringBuilder sb = new StringBuilder(4096);
         sb.append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">")
@@ -128,7 +128,7 @@ final class StatementHtml {
     }
 
     private static String periodText(StatementResponse r) {
-        boolean asOf = r.type().equals("trial-balance") || r.type().equals("balance-sheet");
+        boolean asOf = r.type().endsWith("trial-balance") || r.type().equals("balance-sheet");
         if (asOf) return "As of " + r.to();
         return r.from() == null ? "Through " + r.to() : "For the period " + r.from() + " to " + r.to();
     }

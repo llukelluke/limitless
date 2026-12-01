@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.*;
 
 /**
  * Financial statements (manager only, enforced in SecurityConfig).
- *   {type} = trial-balance | income-statement | balance-sheet | retained-earnings
+ *   {type} = trial-balance | post-closing-trial-balance | income-statement | balance-sheet | retained-earnings
  *   Dates: date=2026-04-30  (up to and including that day)   or   from=2026-04-01&to=2026-04-30
  */
 @RestController

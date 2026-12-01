@@ -39,10 +39,11 @@ public class JournalEntryService {
     private final ErrorMessageService msgs;
     private final EmailService email;
     private final AttachmentService attachmentService;
+    private final StatementService statements;
 
     public JournalEntryService(JournalEntryRepository entries, AccountRepository accounts, UserRepository users,
                                EventLogService events, ErrorMessageService msgs, EmailService email,
-                               AttachmentService attachmentService) {
+                               AttachmentService attachmentService, StatementService statements) {
         this.entries = entries;
         this.accounts = accounts;
         this.users = users;
@@ -50,6 +51,7 @@ public class JournalEntryService {
         this.msgs = msgs;
         this.email = email;
         this.attachmentService = attachmentService;
+        this.statements = statements;
     }
 
     // =====================================================================
@@ -162,6 +164,34 @@ public class JournalEntryService {
                 before, snapshot(saved), manager);
         notifyCreator(saved, "rejected", saved.getComment());
         return toResponse(saved);
+    }
+
+    // =====================================================================
+    // Closing the books
+    // =====================================================================
+
+    /**
+     * Generates one compound closing entry dated `date` and submits it for manager approval. One entry,
+     * so approval posts every closing line together and a partial closing cannot happen.
+     */
+    @Transactional
+    public JournalEntryResponse close(LocalDate date, User actor) {
+        if (date == null) throw new ValidationException(List.of(issue("JRN_001")));
+        JournalEntry.JournalEntryType closing = JournalEntry.JournalEntryType.CLOSING;
+        if (entries.existsByEntryTypeAndStatus(closing, JournalEntry.JournalStatus.SUBMITTED)) {
+            throw new UserException(HttpStatus.CONFLICT, msgs.get("CLS_005"));
+        }
+        entries.findFirstByEntryTypeAndStatusOrderByEntryDateDesc(closing, JournalEntry.JournalStatus.APPROVED)
+                .filter(last -> !last.getEntryDate().isBefore(date))
+                .ifPresent(last -> {
+                    throw new UserException(HttpStatus.CONFLICT, msgs.get("CLS_006", "date", last.getEntryDate()));
+                });
+        if (entries.existsByStatusAndEntryDateLessThanEqual(JournalEntry.JournalStatus.SUBMITTED, date)) {
+            throw new UserException(HttpStatus.CONFLICT, msgs.get("CLS_004", "date", date));
+        }
+        JournalEntryRequest req = new JournalEntryRequest(date, closing.name(),
+                "Closing entry for the period ending " + date, statements.closingLines(date));
+        return submit(create(req, actor).id(), actor);
     }
 
     // =====================================================================
@@ -478,7 +508,8 @@ public class JournalEntryService {
     private void notifyManagers(JournalEntry e, User submitter) {
         BigDecimal total = e.getLines().stream().filter(l -> l.getSide() == JournalEntryLine.Side.DEBIT)
                 .map(JournalEntryLine::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
-        String kind = e.getEntryType() == JournalEntry.JournalEntryType.ADJUSTING ? "adjusting journal entry" : "journal entry";
+        String kind = e.getEntryType() == null || e.getEntryType() == JournalEntry.JournalEntryType.REGULAR ? "journal entry"
+                : e.getEntryType().name().toLowerCase(Locale.ROOT) + " journal entry";
         String body = displayName(submitter) + " submitted " + kind + " #" + e.getId() + " dated " + e.getEntryDate()
                 + " for $" + money(total) + " and it is waiting for your approval.";
         for (User m : users.findByRole(User.UserRole.MANAGER)) {

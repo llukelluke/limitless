@@ -98,6 +98,8 @@ export default function HelpButton({ className = '' }) {
       <button
         type="button"
         className={`help-button ${className}`}
+        // Its name stays "Help" on small screens, where the word is hidden and only the icon shows
+        aria-label="Help"
         title="Help: how to use Limitless, organized by topic"
         onClick={() => dialogRef.current?.showModal()}
       >

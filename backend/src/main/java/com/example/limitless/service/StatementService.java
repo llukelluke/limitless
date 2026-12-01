@@ -1,5 +1,6 @@
 package com.example.limitless.service;
 
+import com.example.limitless.dto.JournalLineRequest;
 import com.example.limitless.dto.RatioResponse;
 import com.example.limitless.dto.StatementEmailRequest;
 import com.example.limitless.dto.StatementResponse;
@@ -54,6 +55,7 @@ public class StatementService {
 
     public enum Type {
         TRIAL_BALANCE("trial-balance", "Trial Balance"),
+        POST_CLOSING_TRIAL_BALANCE("post-closing-trial-balance", "Post-Closing Trial Balance"),
         INCOME_STATEMENT("income-statement", "Income Statement"),
         BALANCE_SHEET("balance-sheet", "Balance Sheet"),
         RETAINED_EARNINGS("retained-earnings", "Statement of Retained Earnings");
@@ -105,7 +107,7 @@ public class StatementService {
         Period p = period(date, from, to);
         List<Account> all = sortedAccounts();
         return switch (type) {
-            case TRIAL_BALANCE -> trialBalance(all, p);
+            case TRIAL_BALANCE, POST_CLOSING_TRIAL_BALANCE -> trialBalance(type, all, p);
             case INCOME_STATEMENT -> incomeStatement(all, p);
             case BALANCE_SHEET -> balanceSheet(all, p);
             case RETAINED_EARNINGS -> retainedEarnings(all, p);
@@ -119,8 +121,8 @@ public class StatementService {
 
     // ---------- Trial balance ----------
 
-    private StatementResponse trialBalance(List<Account> all, Period p) {
-        Map<Integer, BigDecimal[]> s = sums(MIN, p.end());
+    private StatementResponse trialBalance(Type type, List<Account> all, Period p) {
+        Map<Integer, BigDecimal[]> s = sums(MIN, p.end(), type == Type.POST_CLOSING_TRIAL_BALANCE);
         List<StatementRow> rows = new ArrayList<>();
         BigDecimal debits = ZERO, credits = ZERO;
         for (Account a : all) {
@@ -135,7 +137,7 @@ public class StatementService {
         Map<String, BigDecimal> totals = new LinkedHashMap<>();
         totals.put("total_debits", debits);
         totals.put("total_credits", credits);
-        return response(Type.TRIAL_BALANCE, null, p.end(),
+        return response(type, null, p.end(),
                 List.of(new StatementSection("Accounts", rows, null)), totals, debits.compareTo(credits) == 0);
     }
 
@@ -545,11 +547,15 @@ public class StatementService {
         return all;
     }
 
-    /** {debit total, credit total} per account for approved entries dated from..to. */
+    /** {debit total, credit total} per account for approved entries dated from..to, closing entries left out. */
     private Map<Integer, BigDecimal[]> sums(LocalDate from, LocalDate to) {
+        return sums(from, to, false);
+    }
+
+    private Map<Integer, BigDecimal[]> sums(LocalDate from, LocalDate to, boolean withClosing) {
         Map<Integer, BigDecimal[]> m = new HashMap<>();
         for (Object[] r : lines.totals(from == null ? MIN : from, to == null ? MAX : to,
-                JournalEntry.JournalStatus.APPROVED)) {
+                JournalEntry.JournalStatus.APPROVED, withClosing)) {
             Integer id = (Integer) r[0];
             boolean debit = "DEBIT".equals(((Enum<?>) r[1]).name());
             BigDecimal amt = (BigDecimal) r[2];
@@ -580,6 +586,69 @@ public class StatementService {
             else if (isDividend(a)) re = re.subtract(b);
         }
         return re.add(netIncome(all, s, true));
+    }
+
+    // =====================================================================
+    // Closing
+    // =====================================================================
+
+    /**
+     * The lines of the closing entry dated `date`: zero every revenue, expense and dividend account into
+     * Income Summary / Retained Earnings. Balances include earlier closing entries, so a year that was
+     * already closed contributes nothing and only activity since the last closing is closed.
+     */
+    @Transactional(readOnly = true)
+    public List<JournalLineRequest> closingLines(LocalDate date) {
+        List<Account> all = sortedAccounts();
+        Account summary = all.stream().filter(a -> lower(a.getName()).contains("income summary")).findFirst()
+                .orElseThrow(() -> new UserException(HttpStatus.BAD_REQUEST, msgs.get("CLS_001")));
+        Account retained = all.stream().filter(StatementService::isRetained).findFirst()
+                .orElseThrow(() -> new UserException(HttpStatus.BAD_REQUEST, msgs.get("CLS_002")));
+        List<JournalLineRequest> out = closingLines(all, sums(MIN, date, true), summary, retained);
+        if (out.isEmpty()) throw new UserException(HttpStatus.BAD_REQUEST, msgs.get("CLS_003", "date", date));
+        return out;
+    }
+
+    /**
+     * Revenues and expenses close into Income Summary, Income Summary into Retained Earnings (a debit to
+     * Retained Earnings for a net loss), and dividends straight into Retained Earnings.
+     */
+    static List<JournalLineRequest> closingLines(List<Account> all, Map<Integer, BigDecimal[]> s,
+                                                 Account summary, Account retained) {
+        List<JournalLineRequest> out = new ArrayList<>();
+        BigDecimal revenue = ZERO, expenses = ZERO, dividends = ZERO; // debit balances; revenue is negative
+        for (Account a : all) {
+            if (a.getId().equals(summary.getId()) || a.getId().equals(retained.getId())) continue;
+            BigDecimal d = debitBalance(a, s);
+            if (category(a, "Revenue")) revenue = revenue.add(d);
+            else if (category(a, "Expense")) expenses = expenses.add(d);
+            else if (isDividend(a)) dividends = dividends.add(d);
+            else continue;
+            zeroOut(out, a, d);
+        }
+        if (out.isEmpty()) return out;
+        offset(out, summary, revenue);
+        offset(out, summary, expenses);
+        BigDecimal toRetained = debitBalance(summary, s).add(revenue).add(expenses);
+        zeroOut(out, summary, toRetained);
+        offset(out, retained, toRetained);
+        offset(out, retained, dividends);
+        return out;
+    }
+
+    private static BigDecimal debitBalance(Account a, Map<Integer, BigDecimal[]> s) {
+        BigDecimal b = init(a).add(net(a, get(s, a)));
+        return left(a) ? b : b.negate();
+    }
+
+    /** The line that brings a debit balance of d to zero. */
+    private static void zeroOut(List<JournalLineRequest> out, Account a, BigDecimal d) {
+        if (d.signum() != 0) out.add(new JournalLineRequest(a.getId(), d.signum() > 0 ? "CREDIT" : "DEBIT", d.abs()));
+    }
+
+    /** The other side of zeroOut: receives a debit balance of d. */
+    private static void offset(List<JournalLineRequest> out, Account a, BigDecimal d) {
+        if (d.signum() != 0) out.add(new JournalLineRequest(a.getId(), d.signum() > 0 ? "DEBIT" : "CREDIT", d.abs()));
     }
 
     private static boolean left(Account a) {
@@ -634,7 +703,7 @@ public class StatementService {
     }
 
     private static String periodLabel(StatementResponse r) {
-        if (r.type().equals("trial-balance") || r.type().equals("balance-sheet")) return "as of " + r.to();
+        if (r.type().endsWith("trial-balance") || r.type().equals("balance-sheet")) return "as of " + r.to();
         return r.from() == null ? "through " + r.to() : r.from() + " to " + r.to();
     }
 

@@ -75,6 +75,13 @@ public class JournalEntryController {
         return body;
     }
 
+    /** Close the books: generates the closing entry dated `date` and submits it for approval. */
+    @PostMapping("/close")
+    public ResponseEntity<JournalEntryResponse> close(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date, Authentication auth) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.close(date, actor(auth)));
+    }
+
     @PutMapping("/{id}")
     public JournalEntryResponse update(@PathVariable Integer id, @RequestBody JournalEntryRequest req,
                                        Authentication auth) {

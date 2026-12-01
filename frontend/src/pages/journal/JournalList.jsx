@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
+import Alert from '../../components/Alert.jsx'
 import AsyncContent from '../../components/AsyncContent.jsx'
 import { DataTable, PageHeader, Panel, Select, StatusBadge, ToolbarField } from '../../components/AdminUI.jsx'
 import { formatDate, formatMoney, isAdmin, labelFor } from '../../constants.js'
@@ -73,6 +74,50 @@ const columns = [
   },
 ]
 
+// Close the books: the server builds the closing entry from current balances and submits it for approval.
+function CloseBooks() {
+  const navigate = useNavigate()
+  const [date, setDate] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const close = async (event) => {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const entry = await api.closeBooks(date)
+      navigate(`/journal/${entry.id}`, { state: { saved: 'Closing entry submitted for manager approval.' } })
+    } catch (err) {
+      setError(err.message)
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="toolbar" onSubmit={close}>
+      <ToolbarField label="Close the books through">
+        <input
+          className="toolbar__search toolbar__date"
+          type="date"
+          required
+          aria-label="Closing date (end of the fiscal year)"
+          title="Last day of the fiscal year to close"
+          value={date}
+          onChange={(event) => setDate(event.target.value)}
+        />
+      </ToolbarField>
+      <button
+        type="submit"
+        className="btn btn--sm"
+        disabled={busy || !date}
+        title="Close revenue, expenses and dividends into Retained Earnings through Income Summary, then send the entry for approval"
+      >
+        Prepare Closing Entry
+      </button>
+      {error && <Alert>{error}</Alert>}
+    </form>
+  )
+}
+
 // Journal — every entry with its status; filter by status, type (regular / adjusting / closing / reversing) and date,
 // search by account, amount or date. Status and type live in the URL so other pages can link to them.
 export default function JournalList() {
@@ -115,6 +160,7 @@ export default function JournalList() {
           )
         }
       >
+        {!isAdmin(user) && <CloseBooks />}
         <div className="toolbar" role="search">
           <ToolbarField label="Status">
             <Select

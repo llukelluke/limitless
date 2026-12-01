@@ -9,6 +9,7 @@ import useApi from '../../hooks/useApi.js'
 
 const STATEMENT_TYPES = [
   { value: 'trial-balance', label: 'Trial Balance' },
+  { value: 'post-closing-trial-balance', label: 'Post-Closing Trial Balance' },
   { value: 'income-statement', label: 'Income Statement' },
   { value: 'balance-sheet', label: 'Balance Sheet' },
   { value: 'retained-earnings', label: 'Retained Earnings Statement' },
@@ -16,6 +17,7 @@ const STATEMENT_TYPES = [
 
 const SAVED_NAMES = {
   TRIAL_BALANCE: 'Trial Balance',
+  POST_CLOSING_TRIAL_BALANCE: 'Post-Closing Trial Balance',
   INCOME_STATEMENT: 'Income Statement',
   BALANCE_SHEET: 'Balance Sheet',
   RETAINED_EARNINGS: 'Retained Earnings Statement',
@@ -56,7 +58,7 @@ function AccountCells({ row }) {
 }
 
 function StatementTable({ statement }) {
-  const trial = statement.type === 'trial-balance'
+  const trial = statement.type.endsWith('trial-balance')
   const grand = GRAND_TOTALS[statement.type]
   const width = trial ? 4 : 3
   return (
@@ -339,7 +341,7 @@ export default function Statements() {
               <ReportMeta>Approved journal entries only</ReportMeta>
               {!statement.balanced && (
                 <Alert focus={false}>
-                  {type === 'trial-balance'
+                  {type.endsWith('trial-balance')
                     ? 'This trial balance does not balance: total debits do not equal total credits.'
                     : 'This balance sheet does not balance: total assets do not equal total liabilities and stockholders’ equity.'}
                 </Alert>

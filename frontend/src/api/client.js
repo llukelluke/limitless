@@ -132,6 +132,8 @@ export const api = {
   // Saves a DRAFT; submitJournalEntry sends it for approval.
   createJournalEntry: (body) => request('/journal-entries', { method: 'POST', body }),
   cancelJournalEntry: (id) => request(`/journal-entries/${id}`, { method: 'DELETE' }),
+  // Generates the closing entry dated `date` and submits it for approval.
+  closeBooks: (date) => request(`/journal-entries/close${query({ date })}`, { method: 'POST' }),
   submitJournalEntry: (id) => request(`/journal-entries/${id}/submit`, { method: 'POST' }),
   uploadAttachment: (id, file) => {
     const form = new FormData()

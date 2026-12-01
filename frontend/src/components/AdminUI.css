@@ -632,6 +632,12 @@
   font-weight: 600;
 }
 
+/* Single rule above each section total (Total Revenue, Total Expenses, Total Assets, ...).
+   Drawn as the row above's bottom border: in a collapsed table the upper cell's border wins a tie. */
+.statement-table tbody tr:has(+ .statement-table__total) td {
+  border-bottom: 1px solid var(--text);
+}
+
 /* ---------- Smaller screens ---------- */
 @media (max-width: 720px) {
   .panel {

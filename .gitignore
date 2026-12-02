@@ -42,6 +42,6 @@ build/
 application-local.properties
 application-local.yml
 
-*.http
+
 
 uploads/

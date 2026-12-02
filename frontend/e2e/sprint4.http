@@ -1,0 +1,422 @@
+### ============================================================
+### LIMITLESS - SPRINT 4 (Adjusting entries & financial statements) BACKEND TESTS
+### Run top to bottom ("Run all requests in file"). Needs: admin jlawson0926, manager jproudmoore1026,
+### accountant awrynn1026 (password TestPass1!), plus the Sprint 2 and Sprint 3 endpoints and V10 applied.
+### Creates its own accounts (starting balance 0) and posts entries dated March 2001, so it never
+### disturbs your demo data and is safe to re-run. Checks use this run's account ids.
+### ============================================================
+
+### 1. Admin login
+POST http://localhost:8080/api/auth/login
+Content-Type: application/json
+
+{ "username": "jlawson0926", "password": "TestPass1!" }
+
+> {% client.test("1 admin login", function(){ client.assert(response.status === 200, "got " + response.status); });
+    client.global.set("adminToken", response.body.token); %}
+
+### 2. Manager login
+POST http://localhost:8080/api/auth/login
+Content-Type: application/json
+
+{ "username": "jproudmoore1026", "password": "TestPass1!" }
+
+> {% client.test("2 manager login", function(){ client.assert(response.status === 200, "got " + response.status); });
+    client.global.set("mgrToken", response.body.token); %}
+
+### 3. Accountant login
+POST http://localhost:8080/api/auth/login
+Content-Type: application/json
+
+{ "username": "awrynn1026", "password": "TestPass1!" }
+
+> {% client.test("3 accountant login", function(){ client.assert(response.status === 200, "got " + response.status); });
+    client.global.set("acctToken", response.body.token); %}
+
+### 4. Admin creates an asset account (S4 Cash)
+< {%
+    request.variables.set("n", String(Math.floor(Math.random() * 90000) + 10000));
+%}
+POST http://localhost:8080/api/accounts
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "S4 Cash {{$timestamp}}", "number": "1{{n}}", "normal_side": "LEFT",
+  "category": "Asset", "subcategory": "Current Assets", "initial_balance": "0.00",
+  "order": "1", "statement": "BALANCE_SHEET" }
+
+> {% client.test("4 cash created", function(){ client.assert(response.status === 201, "got " + response.status + " (number clash? just re-run)"); });
+    client.global.set("cashId", response.body.id); %}
+
+### 5. Admin creates a revenue account (S4 Fees)
+< {%
+    request.variables.set("n", String(Math.floor(Math.random() * 90000) + 10000));
+%}
+POST http://localhost:8080/api/accounts
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "S4 Fees {{$timestamp}}", "number": "4{{n}}", "normal_side": "RIGHT",
+  "category": "Revenue", "subcategory": "Operating Revenue", "initial_balance": "0.00",
+  "order": "2", "statement": "INCOME_STATEMENT" }
+
+> {% client.test("5 revenue created", function(){ client.assert(response.status === 201, "got " + response.status); });
+    client.global.set("revId", response.body.id); %}
+
+### 6. Admin creates an expense account (S4 Rent)
+< {%
+    request.variables.set("n", String(Math.floor(Math.random() * 90000) + 10000));
+%}
+POST http://localhost:8080/api/accounts
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "S4 Rent {{$timestamp}}", "number": "5{{n}}", "normal_side": "LEFT",
+  "category": "Expense", "subcategory": "Operating Expenses", "initial_balance": "0.00",
+  "order": "3", "statement": "INCOME_STATEMENT" }
+
+> {% client.test("6 expense created", function(){ client.assert(response.status === 201, "got " + response.status); });
+    client.global.set("rentId", response.body.id); %}
+
+### 7. Accountant creates a regular entry: cash 500 in, fees earned (March 5, 2001)
+POST http://localhost:8080/api/journal-entries
+Authorization: Bearer {{acctToken}}
+Content-Type: application/json
+
+{ "entry_date": "2001-03-05", "entry_type": "REGULAR", "description": "S4 fees earned in cash",
+  "lines": [
+    { "account_id": {{cashId}}, "side": "DEBIT", "amount": 500.00 },
+    { "account_id": {{revId}}, "side": "CREDIT", "amount": 500.00 } ] }
+
+> {% client.test("7 regular entry saved", function(){ client.assert(response.status === 201, "got " + response.status); });
+    client.global.set("regId", response.body.id); %}
+
+### 8. Accountant submits it
+POST http://localhost:8080/api/journal-entries/{{regId}}/submit
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("8 regular submitted", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 9. Manager approves it (posts to the accounts)
+PUT http://localhost:8080/api/journal-entries/{{regId}}/approve
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("9 regular approved", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        client.assert(response.body.status === "APPROVED", "status " + response.body.status); }); %}
+
+### 10. Accountant creates ADJUSTING entry A: rent 120 (March 31, 2001) - this one will be rejected
+POST http://localhost:8080/api/journal-entries
+Authorization: Bearer {{acctToken}}
+Content-Type: application/json
+
+{ "entry_date": "2001-03-31", "entry_type": "ADJUSTING", "description": "S4 adjusting: rent expired (A)",
+  "lines": [
+    { "account_id": {{rentId}}, "side": "DEBIT", "amount": 120.00 },
+    { "account_id": {{cashId}}, "side": "CREDIT", "amount": 120.00 } ] }
+
+> {% client.test("10 adjusting A saved", function(){
+        client.assert(response.status === 201, "got " + response.status);
+        client.assert(response.body.entry_type === "ADJUSTING", "type " + response.body.entry_type); });
+    client.global.set("adjA", response.body.id); %}
+
+### 11. Accountant submits adjusting A
+POST http://localhost:8080/api/journal-entries/{{adjA}}/submit
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("11 adjusting A submitted", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 12. Manager lists PENDING ADJUSTING entries (expect A, and only adjusting ones)
+GET http://localhost:8080/api/journal-entries?status=PENDING&type=ADJUSTING
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("12 pending adjusting list", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        var id = Number(client.global.get("adjA"));
+        client.assert(response.body.some(function(e){ return e.id === id; }), "A missing");
+        client.assert(response.body.every(function(e){ return e.entry_type === "ADJUSTING" && e.status === "SUBMITTED"; }), "list has other types/statuses"); }); %}
+
+### 13. Pending count for adjusting entries only (expect at least 1)
+GET http://localhost:8080/api/journal-entries/pending-count?type=ADJUSTING
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("13 pending count", function(){ client.assert(response.body.count >= 1, "got " + response.body.count); }); %}
+
+### 14. Manager rejects A with no reason (expect 400, a comment is required)
+PUT http://localhost:8080/api/journal-entries/{{adjA}}/reject
+Authorization: Bearer {{mgrToken}}
+Content-Type: application/json
+
+{ "comment": "" }
+
+> {% client.test("14 reject needs a reason", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 15. Manager rejects A with a reason (expect 200, REJECTED)
+PUT http://localhost:8080/api/journal-entries/{{adjA}}/reject
+Authorization: Bearer {{mgrToken}}
+Content-Type: application/json
+
+{ "comment": "Rent was already expensed in the original entry. Please check the lease." }
+
+> {% client.test("15 A rejected", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        client.assert(response.body.status === "REJECTED", "status " + response.body.status); }); %}
+
+### 16. Accountant views REJECTED adjusting entries (expect A with the manager's reason)
+GET http://localhost:8080/api/journal-entries?status=REJECTED&type=ADJUSTING
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("16 rejected list", function(){
+        var id = Number(client.global.get("adjA"));
+        var a = response.body.filter(function(e){ return e.id === id; })[0];
+        client.assert(a, "A missing");
+        client.assert(a.comment && a.comment.indexOf("lease") >= 0, "reason missing"); }); %}
+
+### 17. Accountant creates ADJUSTING entry B: rent 150 (March 31, 2001) - this one will be approved
+POST http://localhost:8080/api/journal-entries
+Authorization: Bearer {{acctToken}}
+Content-Type: application/json
+
+{ "entry_date": "2001-03-31", "entry_type": "ADJUSTING", "description": "S4 adjusting: rent expired (B)",
+  "lines": [
+    { "account_id": {{rentId}}, "side": "DEBIT", "amount": 150.00 },
+    { "account_id": {{cashId}}, "side": "CREDIT", "amount": 150.00 } ] }
+
+> {% client.test("17 adjusting B saved", function(){ client.assert(response.status === 201, "got " + response.status); });
+    client.global.set("adjB", response.body.id); %}
+
+### 18. Accountant submits B
+POST http://localhost:8080/api/journal-entries/{{adjB}}/submit
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("18 B submitted", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 19. Accountant can NOT approve (expect 403)
+PUT http://localhost:8080/api/journal-entries/{{adjB}}/approve
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("19 accountant cannot approve", function(){ client.assert(response.status === 403, "got " + response.status); }); %}
+
+### 20. Manager approves B
+PUT http://localhost:8080/api/journal-entries/{{adjB}}/approve
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("20 B approved", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        client.assert(response.body.status === "APPROVED", "status " + response.body.status); }); %}
+
+### 21. APPROVED adjusting entries for March 2001 (expect B, not A or the regular entry)
+GET http://localhost:8080/api/journal-entries?status=APPROVED&type=ADJUSTING&from=2001-03-01&to=2001-03-31
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("21 approved adjusting, date filtered", function(){
+        var b = Number(client.global.get("adjB")), a = Number(client.global.get("adjA")), r = Number(client.global.get("regId"));
+        client.assert(response.body.some(function(e){ return e.id === b; }), "B missing");
+        client.assert(!response.body.some(function(e){ return e.id === a || e.id === r; }), "A or regular entry leaked in"); }); %}
+
+### 22. Date filter that excludes everything (expect B is not listed)
+GET http://localhost:8080/api/journal-entries?status=APPROVED&type=ADJUSTING&from=2001-04-01&to=2001-04-30
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("22 date filter excludes", function(){
+        var b = Number(client.global.get("adjB"));
+        client.assert(!response.body.some(function(e){ return e.id === b; }), "B should be outside April"); }); %}
+
+### 23. Search by account name
+GET http://localhost:8080/api/journal-entries?type=ADJUSTING&search=S4%20Rent
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("23 search by account name", function(){
+        var b = Number(client.global.get("adjB"));
+        client.assert(response.body.some(function(e){ return e.id === b; }), "B missing"); }); %}
+
+### 24. Search by amount
+GET http://localhost:8080/api/journal-entries?type=ADJUSTING&search=150.00
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("24 search by amount", function(){
+        var b = Number(client.global.get("adjB"));
+        client.assert(response.body.some(function(e){ return e.id === b; }), "B missing"); }); %}
+
+### 25. Search by date
+GET http://localhost:8080/api/journal-entries?type=ADJUSTING&search=2001-03-31
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("25 search by date", function(){
+        var b = Number(client.global.get("adjB"));
+        client.assert(response.body.some(function(e){ return e.id === b; }), "B missing"); }); %}
+
+### 26. Invalid type filter (expect 400)
+GET http://localhost:8080/api/journal-entries?type=NOPE
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("26 bad type", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 27. Cash ledger: +500 then -150 (rejected A must not appear), last post reference is B
+GET http://localhost:8080/api/accounts/{{cashId}}/ledger
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("27 ledger", function(){
+        client.assert(response.body.rows.length === 2, "rows " + response.body.rows.length);
+        client.assert(Number(response.body.ending_balance) === 350, "ending " + response.body.ending_balance);
+        client.assert(response.body.rows[1].post_reference === Number(client.global.get("adjB")), "PR should be B"); }); %}
+
+### 28. Event log for the cash account (expect ADD plus two MODIFY from the two approvals)
+GET http://localhost:8080/api/event-logs?table=accounts&record_id={{cashId}}
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("28 account event log", function(){ client.assert(response.body.length >= 3, "got " + response.body.length); }); %}
+
+### 29. Accountant can NOT open statements (expect 403)
+GET http://localhost:8080/api/statements/trial-balance?date=2001-03-31
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("29 accountant blocked", function(){ client.assert(response.status === 403, "got " + response.status); }); %}
+
+### 30. Administrator can NOT open statements (expect 403)
+GET http://localhost:8080/api/statements/trial-balance?date=2001-03-31
+Authorization: Bearer {{adminToken}}
+
+> {% client.test("30 admin blocked", function(){ client.assert(response.status === 403, "got " + response.status); }); %}
+
+### 31. Trial balance as of March 31, 2001 (cash 350 debit, fees 500 credit, rent 150 debit)
+GET http://localhost:8080/api/statements/trial-balance?date=2001-03-31
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("31 trial balance", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        function find(id){ var rows = response.body.sections[0].rows; for (var i = 0; i < rows.length; i++) if (rows[i].account_id === id) return rows[i]; return null; }
+        var cash = find(Number(client.global.get("cashId"))), fees = find(Number(client.global.get("revId"))), rent = find(Number(client.global.get("rentId")));
+        client.assert(cash && Number(cash.debit) === 350 && cash.credit == null, "cash row");
+        client.assert(fees && Number(fees.credit) === 500 && fees.debit == null, "fees row");
+        client.assert(rent && Number(rent.debit) === 150, "rent row"); }); %}
+
+### 32. Income statement for March 2001 (fees 500 revenue, rent 150 expense; rejected A is not in it)
+GET http://localhost:8080/api/statements/income-statement?from=2001-03-01&to=2001-03-31
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("32 income statement", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        function find(sec, id){ var rows = response.body.sections[sec].rows; for (var i = 0; i < rows.length; i++) if (rows[i].account_id === id) return rows[i]; return null; }
+        var fees = find(0, Number(client.global.get("revId"))), rent = find(1, Number(client.global.get("rentId")));
+        client.assert(fees && Number(fees.amount) === 500, "fees");
+        client.assert(rent && Number(rent.amount) === 150, "rent should be 150 (not 270)");
+        client.assert(Number(response.body.totals.net_income) === Number(response.body.totals.total_revenues) - Number(response.body.totals.total_expenses), "net income math"); }); %}
+
+### 33. Income statement for March 1-10 only (the March 31 adjusting entry must not be included)
+GET http://localhost:8080/api/statements/income-statement?from=2001-03-01&to=2001-03-10
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("33 date range respected", function(){
+        function find(sec, id){ var rows = response.body.sections[sec].rows; for (var i = 0; i < rows.length; i++) if (rows[i].account_id === id) return rows[i]; return null; }
+        client.assert(find(0, Number(client.global.get("revId"))), "fees should be in");
+        client.assert(find(1, Number(client.global.get("rentId"))) === null, "rent should be out"); }); %}
+
+### 34. Balance sheet as of March 31, 2001 (cash 350 under assets)
+GET http://localhost:8080/api/statements/balance-sheet?date=2001-03-31
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("34 balance sheet", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        var rows = response.body.sections[0].rows, id = Number(client.global.get("cashId")), cash = null;
+        for (var i = 0; i < rows.length; i++) if (rows[i].account_id === id) cash = rows[i];
+        client.assert(cash && Number(cash.amount) === 350, "cash row");
+        client.assert(response.body.sections[2].rows.some(function(r){ return r.name === "Retained Earnings"; }), "retained earnings row");
+        client.log("balanced = " + response.body.balanced + " (true when every account's starting balance is offset, e.g. your demo data)"); }); %}
+
+### 35. Retained earnings statement for March 2001 (ending = beginning + net income - dividends + other)
+GET http://localhost:8080/api/statements/retained-earnings?from=2001-03-01&to=2001-03-31
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("35 retained earnings", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        var t = response.body.totals;
+        var expected = Number(t.beginning_retained_earnings) + Number(t.net_income) - Number(t.dividends) + Number(t.other_changes);
+        client.assert(Math.abs(expected - Number(t.ending_retained_earnings)) < 0.005, "math: " + expected + " vs " + t.ending_retained_earnings);
+        client.assert(Number(t.net_income) >= 350, "net income should include this run's 350"); }); %}
+
+### 36. A single date means "from the start of the books through that day" (income statement)
+GET http://localhost:8080/api/statements/income-statement?date=2001-03-31
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("36 single date", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        client.assert(response.body.from == null, "from should be null");
+        client.assert(response.body.sections[0].rows.some(function(r){ return r.account_id === Number(client.global.get("revId")); }), "fees missing"); }); %}
+
+### 37. Print view: a clean HTML page (open this URL in a browser tab and print)
+GET http://localhost:8080/api/statements/income-statement/html?from=2001-03-01&to=2001-03-31
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("37 html view", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        client.assert(String(response.body).indexOf("Income Statement") >= 0, "title missing"); }); %}
+
+### 38. Save the balance sheet (expect 201)
+POST http://localhost:8080/api/statements/balance-sheet/save?date=2001-03-31
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("38 saved", function(){
+        client.assert(response.status === 201, "got " + response.status);
+        client.assert(response.body.statement_type === "BALANCE_SHEET", "type " + response.body.statement_type); });
+    client.global.set("savedId", response.body.id); %}
+
+### 39. Saved statements list (expect the one just saved, newest first)
+GET http://localhost:8080/api/statements/saved
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("39 saved list", function(){
+        client.assert(response.body.length >= 1, "empty");
+        client.assert(response.body[0].id === Number(client.global.get("savedId")), "newest first"); }); %}
+
+### 40. Open the saved statement
+GET http://localhost:8080/api/statements/saved/{{savedId}}/html
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("40 open saved", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        client.assert(String(response.body).indexOf("Balance Sheet") >= 0, "title missing"); }); %}
+
+### 41. Who can the manager email? (fills the "To" list)
+GET http://localhost:8080/api/email/recipients
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("41 recipients", function(){
+        client.assert(response.body.length >= 1, "no recipients");
+        client.global.set("recipientId", response.body[0].id); }); %}
+
+### 42. Email the trial balance (expect 200; without a Resend key it is just logged to the console)
+POST http://localhost:8080/api/statements/trial-balance/email?date=2001-03-31
+Authorization: Bearer {{mgrToken}}
+Content-Type: application/json
+
+{ "recipient_user_id": {{recipientId}}, "message": "Trial balance for your review." }
+
+> {% client.test("42 emailed", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 43. Unknown statement type (expect 400)
+GET http://localhost:8080/api/statements/cash-flow?date=2001-03-31
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("43 bad type", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 44. From date after to date (expect 400)
+GET http://localhost:8080/api/statements/income-statement?from=2001-04-01&to=2001-03-01
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("44 reversed range", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 45. From date without a to date (expect 400)
+GET http://localhost:8080/api/statements/income-statement?from=2001-03-01
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("45 from without to", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 46. Email to nobody (expect 400)
+POST http://localhost:8080/api/statements/trial-balance/email?date=2001-03-31
+Authorization: Bearer {{mgrToken}}
+Content-Type: application/json
+
+{ "message": "no recipient" }
+
+> {% client.test("46 email needs a recipient", function(){ client.assert(response.status === 400, "got " + response.status); }); %}

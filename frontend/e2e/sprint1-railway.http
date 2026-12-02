@@ -1,0 +1,473 @@
+### LIMITLESS - SPRINT 1 BACKEND TESTS
+
+### 1. Admin login -> saves {{token}}  (expect 200)
+POST https://limitless-production-20dc.up.railway.app/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "jlawson0926",
+  "password": "TestPass1!"
+}
+
+> {% client.test("1 login 200", function(){ client.assert(response.status === 200, "got " + response.status); });
+     client.global.set("token", response.body.token); %}
+
+### 2. Wrong password (expect 401)
+POST https://limitless-production-20dc.up.railway.app/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "jlawson0926",
+  "password": "WrongPass1!"
+}
+
+> {% client.test("2 wrong password 401", function(){ client.assert(response.status === 401, "got " + response.status); }); %}
+
+### 3. List users, no token (expect 403)
+GET https://limitless-production-20dc.up.railway.app/api/users
+
+> {% client.test("3 no token blocked", function(){ client.assert(response.status === 403 || response.status === 401, "got " + response.status); }); %}
+
+### 4. List users as admin (expect 200)
+GET https://limitless-production-20dc.up.railway.app/api/users
+Authorization: Bearer eyJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJqbGF3c29uMDkyNiIsInVpZCI6MSwicm9sZSI6IkFETUlOSVNUUkFUT1IiLCJpYXQiOjE3OTEzMzE0NzAsImV4cCI6MTc5MTMzNTA3MH0.aUiiQzpnx1HDUXSsJ4-RMwC3IBTdKBgj7xh04nus9GabHduDmTOJtvRz-dZrYpWUPjUyldhwKQJzQG2gLsOQRQ
+
+> {% client.test("4 admin list 200", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 5. Create user with security answers (expect 201) -> saves id, email, temp password
+POST https://limitless-production-20dc.up.railway.app/api/users
+Authorization: Bearer eyJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJqbGF3c29uMDkyNiIsInVpZCI6MSwicm9sZSI6IkFETUlOSVNUUkFUT1IiLCJpYXQiOjE3OTEzMzA0NTAsImV4cCI6MTc5MTMzNDA1MH0.4gn4IjWBn_AsMS1ZX7pwLZEOEbP7nnhwJ4IfOYqYEMTdMZ8dP_JwepAZx98je0jZoHIlIiDAcT9s4-aJRBbH4g
+Content-Type: application/json
+
+{
+  "first_name": "Jane",
+  "last_name": "Doe",
+  "email_address": "jane.{{$timestamp}}@example.com",
+  "home_address": "1 Test St",
+  "birth_date": "2000-01-01",
+  "role": "ACCOUNTANT",
+  "security_question1": "First pet?",
+  "security_question2": "Birth city?",
+  "security_question3": "First car?",
+  "security_answer1": "Buddy",
+  "security_answer2": "Springfield",
+  "security_answer3": "El Dorado"
+}
+
+> {% client.test("5 create 201", function(){ client.assert(response.status === 201, "got " + response.status); });
+     client.test("5 no password_hash leaked", function(){ client.assert(!JSON.stringify(response.body).includes("password_hash"), "leak"); });
+     client.global.set("newId", response.body.user.id);
+     client.global.set("newEmail", response.body.user.email_address);
+     client.global.set("newUsername", response.body.user.username);
+     client.global.set("tempPw", response.body.temporary_password); %}
+
+### 6. Duplicate email (expect 409)
+POST https://limitless-production-20dc.up.railway.app/api/users
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "first_name": "Jane",
+  "last_name": "Doe",
+  "email_address": "{{newEmail}}",
+  "role": "ACCOUNTANT"
+}
+
+> {% client.test("6 duplicate 409", function(){ client.assert(response.status === 409, "got " + response.status); }); %}
+
+### 7. Missing fields (expect 400)
+POST https://limitless-production-20dc.up.railway.app/api/users
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "first_name": "NoLastName"
+}
+
+> {% client.test("7 invalid 400", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 8. Get one user (expect 200)
+GET https://limitless-production-20dc.up.railway.app/api/users/{{newId}}
+Authorization: Bearer {{token}}
+
+> {% client.test("8 get 200", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 9. Get nonexistent user (expect 404)
+GET https://limitless-production-20dc.up.railway.app/api/users/999999
+Authorization: Bearer {{token}}
+
+> {% client.test("9 not found 404", function(){ client.assert(response.status === 404, "got " + response.status); }); %}
+
+### 10. Update user (expect 200, home_address changed)
+PUT https://limitless-production-20dc.up.railway.app/api/users/{{newId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "home_address": "99 Updated Ave"
+}
+
+> {% client.test("10 update 200", function(){ client.assert(response.status === 200 && response.body.home_address === "99 Updated Ave", "got " + response.status); }); %}
+
+### 11. Deactivate (expect 200, DEACTIVATED)
+PUT https://limitless-production-20dc.up.railway.app/api/users/{{newId}}/deactivate
+Authorization: Bearer {{token}}
+
+> {% client.test("11 deactivated", function(){ client.assert(response.body.status === "DEACTIVATED", "got " + response.body.status); }); %}
+
+### 12. Login while deactivated (expect 403)
+POST https://limitless-production-20dc.up.railway.app/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "{{newUsername}}",
+  "password": "{{tempPw}}"
+}
+
+> {% client.test("12 deactivated blocked 403", function(){ client.assert(response.status === 403, "got " + response.status); }); %}
+
+### 13. Activate (expect 200, ACTIVATED)
+PUT https://limitless-production-20dc.up.railway.app/api/users/{{newId}}/activate
+Authorization: Bearer {{token}}
+
+> {% client.test("13 activated", function(){ client.assert(response.body.status === "ACTIVATED", "got " + response.body.status); }); %}
+
+### 14. Suspend with end before start (expect 400)
+PUT https://limitless-production-20dc.up.railway.app/api/users/{{newId}}/suspend
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "suspension_start": "2026-10-20",
+  "suspension_end": "2026-10-10"
+}
+
+> {% client.test("14 bad range 400", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 15. Suspend with a valid future range (expect 200, SUSPENDED)
+PUT https://limitless-production-20dc.up.railway.app/api/users/{{newId}}/suspend
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "suspension_start": "2026-10-10",
+  "suspension_end": "2026-12-20"
+}
+
+> {% client.test("15 suspended", function(){ client.assert(response.body.status === "SUSPENDED", "got " + response.body.status); }); %}
+
+### 16. Login while suspended (expect 403)
+POST https://limitless-production-20dc.up.railway.app/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "{{newUsername}}",
+  "password": "{{tempPw}}"
+}
+
+> {% client.test("16 suspended blocked 403", function(){ client.assert(response.status === 403, "got " + response.status); }); %}
+
+### 17. Reactivate for the next tests
+PUT https://limitless-production-20dc.up.railway.app/api/users/{{newId}}/activate
+Authorization: Bearer {{token}}
+
+> {% client.test("17 activated", function(){ client.assert(response.body.status === "ACTIVATED", "got " + response.body.status); }); %}
+
+### 18. Reports (expect 200 each)
+GET https://limitless-production-20dc.up.railway.app/api/users/reports/all
+Authorization: Bearer {{token}}
+
+> {% client.test("18 all-users report 200", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+###
+GET https://limitless-production-20dc.up.railway.app/api/users/reports/expired-passwords
+Authorization: Bearer {{token}}
+
+> {% client.test("18b expired report 200", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+
+### ------------------------------------------------------------
+### FORGOT / RESET PASSWORD  (items 9, 10, 11, 12)
+### ------------------------------------------------------------
+
+### 19. Forgot password, wrong answers (expect 401)
+POST https://limitless-production-20dc.up.railway.app/api/auth/forgot-password
+Content-Type: application/json
+
+{
+  "username": "{{newUsername}}",
+  "email_address": "{{newEmail}}",
+  "security_answer1": "wrong",
+  "security_answer2": "Springfield",
+  "security_answer3": "Mustang"
+}
+
+> {% client.test("19 wrong answers 401", function(){ client.assert(response.status === 401, "got " + response.status); }); %}
+
+### 20. Forgot password, correct answers (expect 200) -> saves {{resetToken}}
+POST https://limitless-production-20dc.up.railway.app/api/auth/forgot-password
+Content-Type: application/json
+
+{
+  "username": "{{newUsername}}",
+  "email_address": "{{newEmail}}",
+  "security_answer1": "buddy",
+  "security_answer2": "Springfield",
+  "security_answer3": "Mustang"
+}
+
+> {% client.test("20 forgot 200", function(){ client.assert(response.status === 200, "got " + response.status); });
+     client.global.set("resetToken", response.body.reset_token); %}
+
+### 21. Reset with a weak password (expect 400)
+POST https://limitless-production-20dc.up.railway.app/api/auth/reset-password
+Content-Type: application/json
+
+{
+  "reset_token": "{{resetToken}}",
+  "new_password": "weak"
+}
+
+> {% client.test("21 weak password 400", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 22. Reset with a password starting with a number (expect 400)
+POST https://limitless-production-20dc.up.railway.app/api/auth/reset-password
+Content-Type: application/json
+
+{
+  "reset_token": "{{resetToken}}",
+  "new_password": "1NewPass!"
+}
+
+> {% client.test("22 starts with number 400", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 23. Reset with a valid password (expect 200)
+POST https://limitless-production-20dc.up.railway.app/api/auth/reset-password
+Content-Type: application/json
+
+{
+  "reset_token": "{{resetToken}}",
+  "new_password": "NewPass1!"
+}
+
+> {% client.test("23 reset 200", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 24. Reuse the same reset token (expect 401, token is single use)
+POST https://limitless-production-20dc.up.railway.app/api/auth/reset-password
+Content-Type: application/json
+
+{
+  "reset_token": "{{resetToken}}",
+  "new_password": "Another1!"
+}
+
+> {% client.test("24 token reuse 401", function(){ client.assert(response.status === 401, "got " + response.status); }); %}
+
+### 25. Get a new reset token
+POST https://limitless-production-20dc.up.railway.app/api/auth/forgot-password
+Content-Type: application/json
+
+{
+  "username": "{{newUsername}}",
+  "email_address": "{{newEmail}}",
+  "security_answer1": "Buddy",
+  "security_answer2": "Springfield",
+  "security_answer3": "Mustang"
+}
+
+> {% client.global.set("resetToken", response.body.reset_token); %}
+
+### 26. Reset to the SAME current password (expect 409)
+POST https://limitless-production-20dc.up.railway.app/api/auth/reset-password
+Content-Type: application/json
+
+{
+  "reset_token": "{{resetToken}}",
+  "new_password": "NewPass1!"
+}
+
+> {% client.test("26 reuse current password 409", function(){ client.assert(response.status === 409, "got " + response.status); }); %}
+
+### 27. Reset to the ORIGINAL temp password (expect 409, it is in history)
+POST https://limitless-production-20dc.up.railway.app/api/auth/reset-password
+Content-Type: application/json
+
+{
+  "reset_token": "{{resetToken}}",
+  "new_password": "{{tempPw}}"
+}
+
+> {% client.test("27 reuse old password 409", function(){ client.assert(response.status === 409, "got " + response.status); }); %}
+
+### 28. Login as the new user with the new password (expect 200) -> saves {{userToken}}
+POST https://limitless-production-20dc.up.railway.app/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "{{newUsername}}",
+  "password": "NewPass1!"
+}
+
+> {% client.test("28 login with new password 200", function(){ client.assert(response.status === 200, "got " + response.status); });
+     client.global.set("userToken", response.body.token); %}
+
+### 29. Non-admin tries the admin endpoint (expect 403)
+GET https://limitless-production-20dc.up.railway.app/api/users
+Authorization: Bearer {{userToken}}
+
+> {% client.test("29 role check 403", function(){ client.assert(response.status === 403, "got " + response.status); }); %}
+
+### 30. A reset token must NOT work as a login token (expect 403)
+GET https://limitless-production-20dc.up.railway.app/api/users
+Authorization: Bearer {{resetToken}}
+
+> {% client.test("30 reset token rejected", function(){ client.assert(response.status === 403 || response.status === 401, "got " + response.status); }); %}
+
+
+### ------------------------------------------------------------
+### ACCESS REQUESTS  (item 8)
+### ------------------------------------------------------------
+
+### 31. Submit an access request, no token needed (expect 201, PENDING)
+POST https://limitless-production-20dc.up.railway.app/api/auth/access-requests
+Content-Type: application/json
+
+{
+  "first_name": "Sam",
+  "last_name": "Rivera",
+  "home_address": "5 Request Rd",
+  "birth_date": "1999-05-05",
+  "email_address": "sam.{{$timestamp}}@example.com"
+}
+
+> {% client.test("31 request 201", function(){ client.assert(response.status === 201 && response.body.status === "PENDING", "got " + response.status); });
+     client.global.set("reqId", response.body.id); %}
+### Check the app console: you should see an "EMAIL" block addressed to each admin.
+
+### 32. Missing fields (expect 400)
+POST https://limitless-production-20dc.up.railway.app/api/auth/access-requests
+Content-Type: application/json
+
+{
+  "first_name": "Only"
+}
+
+> {% client.test("32 missing fields 400", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 33. Non-admin tries to approve (expect 403)
+PUT https://limitless-production-20dc.up.railway.app/api/auth/access-requests/{{reqId}}/approve
+Authorization: Bearer {{userToken}}
+
+> {% client.test("33 non-admin approve 403", function(){ client.assert(response.status === 403, "got " + response.status); }); %}
+
+### 34. Admin approves as MANAGER (expect 200, ACTIVATED, username generated)
+PUT https://limitless-production-20dc.up.railway.app/api/auth/access-requests/{{reqId}}/approve?role=MANAGER
+Authorization: Bearer {{token}}
+
+> {% client.test("34 approve 200", function(){ client.assert(response.status === 200 && response.body.status === "ACTIVATED", "got " + response.status); });
+     client.test("34 username format srivera", function(){ client.assert(response.body.username.startsWith("srivera"), response.body.username); }); %}
+### Check the console: the approval email has the username + temporary password.
+
+### 35. Approve the same request again (expect 404, no longer pending)
+PUT https://limitless-production-20dc.up.railway.app/api/auth/access-requests/{{reqId}}/approve
+Authorization: Bearer {{token}}
+
+> {% client.test("35 already handled 404", function(){ client.assert(response.status === 404, "got " + response.status); }); %}
+
+### 36. Second request, then reject it
+POST https://limitless-production-20dc.up.railway.app/api/auth/access-requests
+Content-Type: application/json
+
+{
+  "first_name": "Rita",
+  "last_name": "Reject",
+  "email_address": "rita.{{$timestamp}}@example.com"
+}
+
+> {% client.global.set("reqId2", response.body.id); %}
+
+###
+PUT https://limitless-production-20dc.up.railway.app/api/auth/access-requests/{{reqId2}}/reject
+Authorization: Bearer {{token}}
+
+> {% client.test("36 reject 200 DEACTIVATED", function(){ client.assert(response.status === 200 && response.body.status === "DEACTIVATED", "got " + response.status); }); %}
+
+### 37. Reject a nonexistent request (expect 404)
+PUT https://limitless-production-20dc.up.railway.app/api/auth/access-requests/999999/reject
+Authorization: Bearer {{token}}
+
+> {% client.test("37 reject missing 404", function(){ client.assert(response.status === 404, "got " + response.status); }); %}
+
+
+### ------------------------------------------------------------
+### ADMIN SENDS EMAIL  (item 19)
+### ------------------------------------------------------------
+
+### 38. Send email (expect 200, see console)
+POST https://limitless-production-20dc.up.railway.app/api/users/{{newId}}/send-email
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "subject": "Account Notice",
+  "body": "Your account has been reviewed."
+}
+
+> {% client.test("38 send 200", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 39. Missing body (expect 400)
+POST https://limitless-production-20dc.up.railway.app/api/users/{{newId}}/send-email
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "subject": "No body"
+}
+
+> {% client.test("39 missing body 400", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 40. Unknown user (expect 404)
+POST https://limitless-production-20dc.up.railway.app/api/users/999999/send-email
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "subject": "Hi",
+  "body": "Hello"
+}
+
+> {% client.test("40 unknown user 404", function(){ client.assert(response.status === 404, "got " + response.status); }); %}
+
+
+### ------------------------------------------------------------
+### LOCKOUT  (item 13) - run LAST, it suspends the test user
+### ------------------------------------------------------------
+
+### 41-43. Three wrong passwords (expect 401, 401, 401)
+POST https://limitless-production-20dc.up.railway.app/api/auth/login
+Content-Type: application/json
+
+{ "username": "{{newUsername}}", "password": "Wrong1!" }
+
+###
+POST https://limitless-production-20dc.up.railway.app/api/auth/login
+Content-Type: application/json
+
+{ "username": "{{newUsername}}", "password": "Wrong1!" }
+
+###
+POST https://limitless-production-20dc.up.railway.app/api/auth/login
+Content-Type: application/json
+
+{ "username": "{{newUsername}}", "password": "Wrong1!" }
+
+### 44. Even the CORRECT password is now blocked (expect 403, suspended)
+POST https://limitless-production-20dc.up.railway.app/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "{{newUsername}}",
+  "password": "NewPass1!"
+}
+
+> {% client.test("44 locked out 403", function(){ client.assert(response.status === 403, "got " + response.status); }); %}

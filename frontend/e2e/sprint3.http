@@ -1,0 +1,361 @@
+### ============================================================
+### LIMITLESS - SPRINT 3 (Journalizing & Ledger) BACKEND TESTS
+### Run top to bottom. Needs: admin jlawson0926, manager jproudmoore1026,
+### accountant awrynn1026 (password TestPass1!), plus Sprint 2 account endpoints.
+### Creates its own accounts with random numbers, so it is safe to re-run.
+### ============================================================
+
+### 1. Admin login
+POST http://localhost:8080/api/auth/login
+Content-Type: application/json
+
+{ "username": "jlawson0926", "password": "TestPass1!" }
+
+> {% client.test("1 admin login", function(){ client.assert(response.status === 200, "got " + response.status); });
+    client.global.set("adminToken", response.body.token); %}
+
+### 2. Manager login
+POST http://localhost:8080/api/auth/login
+Content-Type: application/json
+
+{ "username": "jproudmoore1026", "password": "TestPass1!" }
+
+> {% client.test("2 manager login", function(){ client.assert(response.status === 200, "got " + response.status); });
+    client.global.set("mgrToken", response.body.token); %}
+
+### 3. Accountant login
+POST http://localhost:8080/api/auth/login
+Content-Type: application/json
+
+{ "username": "awrynn1026", "password": "TestPass1!" }
+
+> {% client.test("3 accountant login", function(){ client.assert(response.status === 200, "got " + response.status); });
+    client.global.set("acctToken", response.body.token); %}
+
+### 4. Admin creates a Cash account with a 1,000.00 opening balance
+POST http://localhost:8080/api/accounts
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "S3 Cash {{$timestamp}}", "number": "1{{$randomInt}}{{$randomInt}}", "normal_side": "LEFT",
+  "category": "Asset", "subcategory": "Current Assets", "initial_balance": "1000.00",
+  "order": "1", "statement": "BALANCE_SHEET" }
+
+> {% client.test("4 cash created", function(){ client.assert(response.status === 201, "got " + response.status + " (number clash? just re-run)"); });
+    client.global.set("cashId", response.body.id); %}
+
+### 5. Admin creates an Expense account
+POST http://localhost:8080/api/accounts
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "S3 Supplies {{$timestamp}}", "number": "5{{$randomInt}}{{$randomInt}}", "normal_side": "LEFT",
+  "category": "Expense", "subcategory": "Operating Expenses",
+  "order": "2", "statement": "INCOME_STATEMENT" }
+
+> {% client.test("5 expense created", function(){ client.assert(response.status === 201, "got " + response.status); });
+    client.global.set("expId", response.body.id); %}
+
+### 6. Validate: debits don't equal credits (expect valid=false, balance message with totals)
+POST http://localhost:8080/api/journal-entries/validate
+Authorization: Bearer {{acctToken}}
+Content-Type: application/json
+
+{ "entry_date": "2026-10-20", "lines": [
+  { "account_id": {{expId}}, "side": "DEBIT", "amount": 250.00 },
+  { "account_id": {{cashId}}, "side": "CREDIT", "amount": 200.00 } ] }
+
+> {% client.test("6 unbalanced detected", function(){
+        client.assert(response.body.valid === false, "should be invalid");
+        client.assert(response.body.errors[0].message.indexOf("must equal") >= 0, response.body.errors[0].message); }); %}
+
+### 7. Validate: no credit line, bad amount, missing account (expect several errors at once)
+POST http://localhost:8080/api/journal-entries/validate
+Authorization: Bearer {{acctToken}}
+Content-Type: application/json
+
+{ "entry_date": "2026-10-20", "lines": [
+  { "account_id": {{expId}}, "side": "DEBIT", "amount": 0 },
+  { "side": "DEBIT", "amount": 12.345 } ] }
+
+> {% client.test("7 multiple errors", function(){ client.assert(response.body.errors.length >= 4, "got " + response.body.errors.length); }); %}
+
+### 8. Accountant creates draft A (credit listed FIRST on purpose; server must put debits first)
+POST http://localhost:8080/api/journal-entries
+Authorization: Bearer {{acctToken}}
+Content-Type: application/json
+
+{ "entry_date": "2026-10-20", "entry_type": "REGULAR", "description": "Office supplies",
+  "lines": [
+    { "account_id": {{cashId}}, "side": "CREDIT", "amount": 250.00 },
+    { "account_id": {{expId}}, "side": "DEBIT", "amount": 250.00 } ] }
+
+> {% client.test("8 draft created, debits first", function(){
+        client.assert(response.status === 201, "got " + response.status);
+        client.assert(response.body.status === "DRAFT", "status " + response.body.status);
+        client.assert(response.body.lines[0].side === "DEBIT", "first line should be DEBIT"); });
+    client.global.set("entryA", response.body.id); %}
+
+### 9. Attach a CSV source document (expect 201)
+POST http://localhost:8080/api/journal-entries/{{entryA}}/attachments
+Authorization: Bearer {{acctToken}}
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="invoice.csv"
+Content-Type: text/csv
+
+item,amount
+Printer paper,250.00
+--WebAppBoundary--
+
+> {% client.test("9 csv attached", function(){ client.assert(response.status === 201, "got " + response.status); });
+    client.global.set("attId", response.body.id); %}
+
+### 10. Attach a disallowed file type (expect 400)
+POST http://localhost:8080/api/journal-entries/{{entryA}}/attachments
+Authorization: Bearer {{acctToken}}
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="virus.exe"
+Content-Type: application/octet-stream
+
+not allowed
+--WebAppBoundary--
+
+> {% client.test("10 exe rejected", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 11. Download the attachment (expect 200)
+GET http://localhost:8080/api/journal-entries/{{entryA}}/attachments/{{attId}}
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("11 download", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 12. Manager can NOT see accountant's draft (expect 404)
+GET http://localhost:8080/api/journal-entries/{{entryA}}
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("12 drafts are private", function(){ client.assert(response.status === 404, "got " + response.status); }); %}
+
+### 13. Accountant creates draft B, deliberately unbalanced
+POST http://localhost:8080/api/journal-entries
+Authorization: Bearer {{acctToken}}
+Content-Type: application/json
+
+{ "entry_date": "2026-10-21", "description": "To be rejected",
+  "lines": [
+    { "account_id": {{expId}}, "side": "DEBIT", "amount": 90.00 },
+    { "account_id": {{cashId}}, "side": "CREDIT", "amount": 80.00 } ] }
+
+> {% client.test("13 draft B saved", function(){ client.assert(response.status === 201, "got " + response.status); });
+    client.global.set("entryB", response.body.id); %}
+
+### 14. Submit B while unbalanced (expect 400 with the error list)
+POST http://localhost:8080/api/journal-entries/{{entryB}}/submit
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("14 submit blocked", function(){
+        client.assert(response.status === 400, "got " + response.status);
+        client.assert(response.body.errors[0].message.indexOf("must equal") >= 0, "wrong error"); }); %}
+
+### 15. Fix B (credit becomes 90.00): the error goes away
+PUT http://localhost:8080/api/journal-entries/{{entryB}}
+Authorization: Bearer {{acctToken}}
+Content-Type: application/json
+
+{ "entry_date": "2026-10-21", "description": "To be rejected",
+  "lines": [
+    { "account_id": {{expId}}, "side": "DEBIT", "amount": 90.00 },
+    { "account_id": {{cashId}}, "side": "CREDIT", "amount": 90.00 } ] }
+
+> {% client.test("15 B fixed", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 16. Submit B (expect 200, status SUBMITTED, manager emailed)
+POST http://localhost:8080/api/journal-entries/{{entryB}}/submit
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("16 B submitted", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        client.assert(response.body.status === "SUBMITTED", "status " + response.body.status); }); %}
+
+### 17. Submit A too
+POST http://localhost:8080/api/journal-entries/{{entryA}}/submit
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("17 A submitted", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 18. Accountant can NOT cancel a submitted entry (expect 409)
+DELETE http://localhost:8080/api/journal-entries/{{entryA}}
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("18 submitted cannot be deleted", function(){ client.assert(response.status === 409, "got " + response.status); }); %}
+
+### 19. Accountant can NOT approve (expect 403)
+PUT http://localhost:8080/api/journal-entries/{{entryA}}/approve
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("19 accountant cannot approve", function(){ client.assert(response.status === 403, "got " + response.status); }); %}
+
+### 20. Manager lists PENDING entries (expect A and B)
+GET http://localhost:8080/api/journal-entries?status=PENDING
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("20 pending list", function(){ client.assert(response.body.length >= 2, "got " + response.body.length); }); %}
+
+### 21. Reject B with NO reason (expect 400)
+PUT http://localhost:8080/api/journal-entries/{{entryB}}/reject
+Authorization: Bearer {{mgrToken}}
+Content-Type: application/json
+
+{ "comment": "" }
+
+> {% client.test("21 reason required", function(){ client.assert(response.status === 400, "got " + response.status); }); %}
+
+### 22. Reject B with a reason (expect 200, REJECTED, comment saved)
+PUT http://localhost:8080/api/journal-entries/{{entryB}}/reject
+Authorization: Bearer {{mgrToken}}
+Content-Type: application/json
+
+{ "comment": "Wrong accounts used. Please check with the supplier invoice." }
+
+> {% client.test("22 B rejected", function(){
+        client.assert(response.body.status === "REJECTED", "status " + response.body.status);
+        client.assert(response.body.comment.length > 0, "no comment"); }); %}
+
+### 23. Manager approves A (expect 200, APPROVED)
+PUT http://localhost:8080/api/journal-entries/{{entryA}}/approve
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("23 A approved", function(){
+        client.assert(response.status === 200, "got " + response.status);
+        client.assert(response.body.status === "APPROVED", "status " + response.body.status); }); %}
+
+### 24. Approve A again (expect 409, no double posting)
+PUT http://localhost:8080/api/journal-entries/{{entryA}}/approve
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("24 no double approval", function(){ client.assert(response.status === 409, "got " + response.status); }); %}
+
+### 25. Cash ledger: one credit row of 250.00, balance 750.00, PR = entry A
+GET http://localhost:8080/api/accounts/{{cashId}}/ledger
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("25 cash ledger", function(){
+        var r = response.body.rows;
+        client.assert(r.length === 1, "rows " + r.length);
+        client.assert(r[0].credit === 250 && r[0].debit === null, "wrong side");
+        client.assert(r[0].balance === 750, "balance " + r[0].balance);
+        client.assert(r[0].post_reference == client.global.get("entryA"), "wrong PR"); }); %}
+
+### 26. Expense ledger: debit of 250.00, balance 250.00
+GET http://localhost:8080/api/accounts/{{expId}}/ledger
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("26 expense ledger", function(){
+        var r = response.body.rows;
+        client.assert(r.length === 1 && r[0].debit === 250 && r[0].balance === 250, "bad row"); }); %}
+
+### 27. Ledger date range that excludes the entry (expect 0 rows, opening balance 750)
+GET http://localhost:8080/api/accounts/{{cashId}}/ledger?from=2026-10-21&to=2026-10-31
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("27 date filter", function(){
+        client.assert(response.body.rows.length === 0, "rows " + response.body.rows.length);
+        client.assert(response.body.opening_balance === 750, "opening " + response.body.opening_balance); }); %}
+
+### 28. Ledger search by amount (expect 1 row)
+GET http://localhost:8080/api/accounts/{{cashId}}/ledger?search=250
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("28 ledger search", function(){ client.assert(response.body.rows.length === 1, "rows " + response.body.rows.length); }); %}
+
+### 29. Approved entries only, filtered by date
+GET http://localhost:8080/api/journal-entries?status=APPROVED&from=2026-10-20&to=2026-10-20
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("29 approved filter", function(){ client.assert(response.body.length >= 1, "none"); }); %}
+
+### 30. Rejected entries
+GET http://localhost:8080/api/journal-entries?status=REJECTED
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("30 rejected list", function(){ client.assert(response.body.length >= 1, "none"); }); %}
+
+### 31. Search journal entries by amount
+GET http://localhost:8080/api/journal-entries?search=250.00
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("31 search amount", function(){ client.assert(response.body.length >= 1, "none"); }); %}
+
+### 32. Search journal entries by account name
+GET http://localhost:8080/api/journal-entries?search=S3 Supplies
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("32 search account name", function(){ client.assert(response.body.length >= 1, "none"); }); %}
+
+### 33. Search journal entries by date
+GET http://localhost:8080/api/journal-entries?search=2026-10-20
+Authorization: Bearer {{mgrToken}}
+
+> {% client.test("33 search date", function(){ client.assert(response.body.length >= 1, "none"); }); %}
+
+### 34. Event log for the cash account (expect ADD, then MODIFY by the manager from posting)
+GET http://localhost:8080/api/event-logs?table=accounts&record_id={{cashId}}
+Authorization: Bearer {{adminToken}}
+
+> {% client.test("34 account event log", function(){ client.assert(response.body.length >= 2, "got " + response.body.length); }); %}
+
+### 35. Accountant creates draft C and cancels it (expect 200)
+POST http://localhost:8080/api/journal-entries
+Authorization: Bearer {{acctToken}}
+Content-Type: application/json
+
+{ "entry_date": "2026-10-22", "lines": [
+  { "account_id": {{expId}}, "side": "DEBIT", "amount": 10.00 },
+  { "account_id": {{cashId}}, "side": "CREDIT", "amount": 10.00 } ] }
+
+> {% client.global.set("entryC", response.body.id); %}
+
+### 36. Cancel draft C
+DELETE http://localhost:8080/api/journal-entries/{{entryC}}
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("36 draft cancelled", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 37. Admin can NOT journalize (expect 403)
+POST http://localhost:8080/api/journal-entries
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "entry_date": "2026-10-22", "lines": [] }
+
+> {% client.test("37 admin blocked", function(){ client.assert(response.status === 403, "got " + response.status); }); %}
+
+### 38. Accountant's email recipients (expect managers and administrators only)
+GET http://localhost:8080/api/email/recipients
+Authorization: Bearer {{acctToken}}
+
+> {% client.test("38 recipients", function(){
+        client.assert(response.body.length >= 1, "none");
+        client.assert(response.body.every(function(u){ return u.role !== "ACCOUNTANT"; }), "accountant listed");
+        client.global.set("recipientId", response.body[0].id); }); %}
+
+### 39. Accountant emails that recipient (expect 200; with the dev override it lands in your inbox)
+POST http://localhost:8080/api/email
+Authorization: Bearer {{acctToken}}
+Content-Type: application/json
+
+{ "recipient_user_id": {{recipientId}}, "subject": "Question about the chart of accounts",
+  "body": "Can we add an account for equipment?" }
+
+> {% client.test("39 email sent", function(){ client.assert(response.status === 200, "got " + response.status); }); %}
+
+### 40. Accountant tries to email another accountant (expect 403 or 404)
+POST http://localhost:8080/api/email
+Authorization: Bearer {{acctToken}}
+Content-Type: application/json
+
+{ "recipient_user_id": 1, "subject": "x", "body": "x" }
+
+> {% client.test("40 not allowed", function(){ client.assert(response.status === 403 || response.status === 404, "got " + response.status); }); %}

@@ -603,6 +603,7 @@
 /* ---------- Financial statements ---------- */
 .statement-title {
   margin: 20px 0 2px;
+  text-align: center;
   font-size: 18px;
   font-weight: 600;
 }
@@ -635,6 +636,18 @@
 /* Single rule above each section total (Total Revenue, Total Expenses, Total Assets, ...).
    Drawn as the row above's bottom border: in a collapsed table the upper cell's border wins a tie. */
 .statement-table tbody tr:has(+ .statement-table__total) td {
+  border-bottom: 1px solid var(--text);
+}
+
+.statement-title + .report-meta {
+  text-align: center;
+}
+
+.statement-table__total--double td {
+  border-bottom: 3px double var(--text);
+}
+
+.statement-table .statement-table__rule td:last-child {
   border-bottom: 1px solid var(--text);
 }
 

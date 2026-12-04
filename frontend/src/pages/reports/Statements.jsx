@@ -106,7 +106,8 @@ function StatementTable({ statement }) {
                       <td colSpan={width}>{row.subcategory}</td>
                     </tr>
                   )}
-                  <tr>
+                  {/* Rule under "Add: Net income" and "Less: Dividends" */}
+                  <tr className={statement.type === 'retained-earnings' && (index === 1 || index === 2) ? 'statement-table__rule' : undefined}>
                     <AccountCells row={row} />
                     {trial ? (
                       <>
@@ -120,7 +121,7 @@ function StatementTable({ statement }) {
                 </Fragment>
               ))}
               {!trial && section.total !== null && section.total !== undefined && statement.type !== 'retained-earnings' && (
-                <tr className="statement-table__total">
+                <tr className={`statement-table__total${statement.type === 'balance-sheet' && section.title === 'Assets' ? ' statement-table__total--double' : ''}`}>
                   <td colSpan={2}>Total {section.title}</td>
                   <td>{num(section.total)}</td>
                 </tr>

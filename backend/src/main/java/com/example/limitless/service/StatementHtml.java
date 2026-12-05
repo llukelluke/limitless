@@ -31,6 +31,8 @@ final class StatementHtml {
             tr.indent td.name{padding-left:28px}
             tr.total td{font-weight:bold;border-top:1px solid #111}
             tr.grand td{font-weight:bold;border-top:1px solid #111;border-bottom:3px double #111}
+            tr.rule td.num{border-bottom:1px solid #111}
+            tr.double td{border-bottom:3px double #111}
             .flag{margin-top:16px;padding:8px 12px;border:1px solid #b00020;color:#b00020;font-size:13px}
             .note{margin:0 0 18px 0;white-space:pre-wrap;font-family:Arial,sans-serif;font-size:14px}
             .foot{margin-top:24px;text-align:center;color:#666;font-size:12px}
@@ -81,8 +83,11 @@ final class StatementHtml {
                 }
                 boolean last = row == sec.rows().get(sec.rows().size() - 1);
                 boolean computed = row.accountId() == null && r.type().equals("retained-earnings");
+                // Rule under "Add: Net income" and "Less: Dividends" (rows 1 and 2 of the retained earnings statement).
+                int i = sec.rows().indexOf(row);
                 sb.append("<tr class=\"").append(bs ? "indent" : "")
-                        .append(computed && last ? " grand" : "").append("\"><td class=\"name\">");
+                        .append(computed && last ? " grand" : computed && (i == 1 || i == 2) ? " rule" : "")
+                        .append("\"><td class=\"name\">");
                 boolean link = links && row.accountId() != null;
                 if (link) sb.append("<a href=\"/accounts/").append(row.accountId()).append("/ledger\">");
                 if (row.accountNumber() != null) sb.append(esc(row.accountNumber())).append(" &middot; ");
@@ -98,7 +103,8 @@ final class StatementHtml {
                 sb.append("</tr>");
             }
             if (sec.total() != null && !r.type().equals("retained-earnings")) {
-                sb.append("<tr class=\"total\"><td class=\"name\">Total ").append(esc(sec.title())).append("</td>")
+                sb.append("<tr class=\"total").append(bs && sec == r.sections().get(0) ? " double" : "")
+                        .append("\"><td class=\"name\">Total ").append(esc(sec.title())).append("</td>")
                         .append("<td class=\"num\">").append(money(sec.total())).append("</td></tr>");
             }
         }

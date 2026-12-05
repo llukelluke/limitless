@@ -56,6 +56,7 @@ class ClosingEntryTest {
         assertThat(t.get("2 DEBIT")).isEqualByComparingTo("13425");     // 8,900 expenses + 4,525 to RE
         assertThat(t.get("3 CREDIT")).isEqualByComparingTo("4525");     // net income to Retained Earnings
         assertThat(t).doesNotContainKey("1 DEBIT").doesNotContainKey("1 CREDIT"); // permanent accounts untouched
+        assertThat(lines).filteredOn(l -> l.accountId() == 2).hasSize(2); // Income Summary once per side
         assertThat(sum(lines, "DEBIT")).isEqualByComparingTo(sum(lines, "CREDIT"));
     }
 
@@ -71,6 +72,7 @@ class ClosingEntryTest {
 
         assertThat(t.get("30 CREDIT")).isEqualByComparingTo("200");
         assertThat(t.get("3 DEBIT")).isEqualByComparingTo("700");       // 500 loss + 200 dividends
+        assertThat(lines).filteredOn(l -> l.accountId() == 3).hasSize(1); // one Retained Earnings line
         assertThat(t.get("2 CREDIT")).isEqualByComparingTo("1500");     // 1,000 revenue + 500 loss closed out
         assertThat(t.get("2 DEBIT")).isEqualByComparingTo("1500");
         assertThat(sum(lines, "DEBIT")).isEqualByComparingTo(sum(lines, "CREDIT"));

@@ -196,11 +196,11 @@ public class StatementService {
         BigDecimal ending = beginning.add(ni).subtract(dividends).add(other);
 
         List<StatementRow> rows = new ArrayList<>();
-        rows.add(line("Beginning retained earnings", beginning));
+        rows.add(line("Retained earnings, beginning", beginning));
         rows.add(line("Add: Net income (loss)", ni));
         rows.add(line("Less: Dividends", dividends));
         if (other.signum() != 0) rows.add(line("Other changes to retained earnings", other));
-        rows.add(line("Ending retained earnings", ending));
+        rows.add(line("Retained earnings, ending", ending));
         Map<String, BigDecimal> totals = new LinkedHashMap<>();
         totals.put("beginning_retained_earnings", beginning);
         totals.put("net_income", ni);
@@ -633,7 +633,13 @@ public class StatementService {
         zeroOut(out, summary, toRetained);
         offset(out, retained, toRetained);
         offset(out, retained, dividends);
-        return out;
+        // One line per account and side: otherwise Income Summary (and Retained Earnings on a loss) appears twice.
+        Map<String, JournalLineRequest> merged = new LinkedHashMap<>();
+        for (JournalLineRequest l : out) {
+            merged.merge(l.accountId() + " " + l.side(), l,
+                    (a, b) -> new JournalLineRequest(a.accountId(), a.side(), a.amount().add(b.amount())));
+        }
+        return new ArrayList<>(merged.values());
     }
 
     private static BigDecimal debitBalance(Account a, Map<Integer, BigDecimal[]> s) {
